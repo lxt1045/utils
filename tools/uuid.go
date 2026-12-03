@@ -5,6 +5,17 @@ import (
 	"uuid"
 )
 
+func UUIDToBs16(id uuid.UUID) (bs [16]byte) {
+	return id
+}
+func Bs16ToUUID(bs []byte) (id uuid.UUID) {
+	if len(bs) < 16 {
+		copy(id[:], bs)
+		return
+	}
+	return uuid.UUID(bs[:16])
+}
+
 func UUIDv7StrToTs(uuidStr string) (ts int64, err error) {
 	id, err := uuid.Parse(uuidStr)
 	if err != nil {
