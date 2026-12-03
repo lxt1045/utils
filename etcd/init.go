@@ -48,7 +48,7 @@ func TryN(ctx context.Context, name string, cancel context.CancelFunc, N int, se
 		if cancel != nil {
 			cancel()
 		}
-		log.Ctx(ctx).Error().Caller().Msg("TryN return")
+		log.Ctx(ctx).Warn().Caller().Msg("TryN return")
 	}()
 
 	last := time.Now().Unix()
@@ -59,7 +59,7 @@ func TryN(ctx context.Context, name string, cancel context.CancelFunc, N int, se
 					err := errors.Errorf("recove:%+v", e)
 					log.Ctx(ctx).Error().Caller().Err(err).Send()
 				}
-				log.Ctx(ctx).Error().Caller().Int("times", i).Str("name", name).Msg("return")
+				log.Ctx(ctx).Warn().Caller().Int("times", i).Str("name", name).Msg("return")
 			}()
 			err := f()
 			if err != nil {

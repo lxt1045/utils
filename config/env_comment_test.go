@@ -176,7 +176,7 @@ func TestConfigTypeMismatchErrors(t *testing.T) {
 					t.Fatalf("error %q missing %q", err.Error(), w)
 				}
 			}
-			t.Logf("err: %v", err)
+			t.Logf("%+v, err: %v", c, err)
 		})
 	}
 }
@@ -218,16 +218,16 @@ func TestPOSIXValueForm(t *testing.T) {
 	}{
 		{"default_unset", false, "", "${PX_V:-ddd}", "ddd", ""},
 		{"default_set", true, "real", "${PX_V:-ddd}", "real", ""},
-		{"default_empty", true, "", "${PX_V:-ddd}", "ddd", ""},      // :- 空值也用默认
+		{"default_empty", true, "", "${PX_V:-ddd}", "ddd", ""}, // :- 空值也用默认
 		{"dash_unset", false, "", "${PX_V-ddd}", "ddd", ""},
 		{"dash_set", true, "real", "${PX_V-ddd}", "real", ""},
-		{"dash_empty", true, "", "${PX_V-ddd}", "", ""},             // - 空值保留
+		{"dash_empty", true, "", "${PX_V-ddd}", "", ""}, // - 空值保留
 		{"qmark_unset", false, "", "${PX_V:?boom msg}", "", "boom msg"},
 		{"qmark_empty", true, "", "${PX_V:?boom msg}", "", "boom msg"}, // :? 空值也报错
 		{"qmark_set", true, "real", "${PX_V:?boom msg}", "real", ""},
 		{"qmark_noarg", false, "", "${PX_V:?}", "", "PX_V: parameter not set or null"},
 		{"q_unset", false, "", "${PX_V?boom msg}", "", "boom msg"},
-		{"q_empty", true, "", "${PX_V?boom msg}", "", ""},           // ? 空值保留
+		{"q_empty", true, "", "${PX_V?boom msg}", "", ""}, // ? 空值保留
 		{"q_set", true, "real", "${PX_V?boom msg}", "real", ""},
 		{"plain_unset", false, "", "${PX_V}", "", ""},
 	}
@@ -320,15 +320,15 @@ func TestPOSIXPlusAssignValueForm(t *testing.T) {
 	}{
 		{"plus_set", true, "real", "${PX_V:+alt}", "alt", ""},
 		{"plus_unset", false, "", "${PX_V:+alt}", "", ""},
-		{"plus_empty", true, "", "${PX_V:+alt}", "", ""},        // :+ 空值不算已设置
+		{"plus_empty", true, "", "${PX_V:+alt}", "", ""}, // :+ 空值不算已设置
 		{"plus_nocolon_set", true, "real", "${PX_V+alt}", "alt", ""},
 		{"plus_nocolon_empty", true, "", "${PX_V+alt}", "alt", ""}, // + 空值也算已设置
 		{"plus_nocolon_unset", false, "", "${PX_V+alt}", "", ""},
 		{"assign_unset", false, "", "${PX_V:=ddd}", "ddd", ""},
 		{"assign_set", true, "real", "${PX_V:=ddd}", "real", ""},
-		{"assign_empty", true, "", "${PX_V:=ddd}", "ddd", ""},   // := 空值也赋默认
+		{"assign_empty", true, "", "${PX_V:=ddd}", "ddd", ""}, // := 空值也赋默认
 		{"assign_nocolon_unset", false, "", "${PX_V=ddd}", "ddd", ""},
-		{"assign_nocolon_empty", true, "", "${PX_V=ddd}", "", ""},  // = 空值保留
+		{"assign_nocolon_empty", true, "", "${PX_V=ddd}", "", ""}, // = 空值保留
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

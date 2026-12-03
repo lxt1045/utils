@@ -42,15 +42,12 @@ func All(ctx context.Context, cliEtcd *etcdcli.Client, chEvents chan EventDatas,
 			})
 		}
 		if len(events) == 0 {
-			chEvents <- EventDatas{
-				BackupType: TypeAll,
-				EventDatas: []EventData{{
-					EvType: TypePut,
-					Key:    prefix,
-					Value:  "",
-				}},
-			}
-			continue
+			// 兜底，避免死等数据
+			events = append(events, EventData{
+				EvType: TypePut,
+				Key:    prefix,
+				Value:  "",
+			})
 		}
 		chEvents <- EventDatas{
 			BackupType: TypeAll,
@@ -80,11 +77,11 @@ func doWatch(ctx context.Context, cliEtcd *etcdcli.Client, chEvents chan EventDa
 
 	for _, prefix := range prefixs {
 		ch := cliEtcd.Watch(context.Background(), prefix, clientv3.WithPrefix())
-		log.Ctx(ctx).Info().Caller().Msgf("watching prefix:%s now...", prefix)
 		cases = append(cases, reflect.SelectCase{
 			Dir:  reflect.SelectRecv,  // 设置为接收操作
 			Chan: reflect.ValueOf(ch), // 获取 channel 的反射值
 		})
+		log.Ctx(ctx).Info().Caller().Msgf("watching prefix:%s now...", prefix)
 	}
 
 	for {

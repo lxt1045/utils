@@ -19,6 +19,7 @@ import (
 func TestInitWithEtcd(t *testing.T) {
 	t.Run("this-zerolog", func(t *testing.T) {
 		ctx := t.Context()
+		ctx = log.RefleshLogid(ctx)
 
 		cliEtcd, err := etcdcli.New(etcdcli.Config{
 			Endpoints:   []string{"10.1.1.121:2379"},
@@ -44,7 +45,7 @@ func TestInitWithEtcd(t *testing.T) {
 			return
 		}
 
-		conf, err := EtcdWatch(ctx, confFile, "/config/base", cliEtcd, nil)
+		conf, err := EtcdWatch(ctx, confFile, "/config_dev/base", cliEtcd, nil)
 		if err != nil {
 			t.Fatal(err)
 			return
@@ -56,7 +57,7 @@ func TestInitWithEtcd(t *testing.T) {
 			return
 		}
 		t.Logf("conf: %s", bs)
-		time.Sleep(time.Second * 20)
+		time.Sleep(time.Second * 10)
 		bs, err = json.Marshal(conf.Load())
 		if err != nil {
 			t.Fatal(err)
@@ -215,7 +216,7 @@ func TestParseBytes(t *testing.T) {
 	t.Run("testCases", func(t *testing.T) {
 		var defaultValue int64 = 111
 		for k, v := range testCases {
-			n, err := ParseBytes(k, defaultValue)
+			n, err := ParseNumber(k, defaultValue)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -224,13 +225,50 @@ func TestParseBytes(t *testing.T) {
 			}
 		}
 		k := "1a01G"
-		n, err := ParseBytes(k, defaultValue)
+		n, err := ParseNumber(k, defaultValue)
 		if err == nil {
 			t.Fatal("err")
 		}
 		if defaultValue != n {
 			t.Fatalf("%s, defaultValue:%d != n:%d", k, defaultValue, n)
 		}
+	})
+}
+
+func TestUnmarshalNumberFromString(t *testing.T) {
+	t.Run("number-from-string", func(t *testing.T) {
+		type SizeConfig struct {
+			MaxSize   int64
+			CacheSize int
+			Quota     uint64
+			Port      int
+			Ratio     float64
+		}
+		bs := []byte(`
+max-size: "100M"
+cache-size: 256K
+quota: "2G"
+port: "8080"
+ratio: 0.5
+`)
+		conf := SizeConfig{}
+		err := Unmarshal(bs, &conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assert.Equal(t, int64(100*1024*1024), conf.MaxSize)
+		assert.Equal(t, 256*1024, conf.CacheSize)
+		assert.Equal(t, uint64(2*1024*1024*1024), conf.Quota)
+		assert.Equal(t, 8080, conf.Port)
+		assert.Equal(t, 0.5, conf.Ratio)
+	})
+	t.Run("invalid-number-string", func(t *testing.T) {
+		type SizeConfig struct {
+			MaxSize int64
+		}
+		conf := SizeConfig{}
+		err := Unmarshal([]byte(`max-size: "1a01G"`), &conf)
+		assert.Error(t, err)
 	})
 }
 

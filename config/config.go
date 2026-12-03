@@ -11,13 +11,9 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"unicode"
 
 	"github.com/lxt1045/errors"
-	"github.com/lxt1045/utils/etcd"
-	"github.com/lxt1045/utils/log"
-	etcdcli "go.etcd.io/etcd/client/v3"
 	"gopkg.in/yaml.v3"
 )
 
@@ -58,14 +54,6 @@ type TLS struct {
 	ClientKey  string
 }
 
-type Queue struct {
-	DBFile     string
-	Limit      string
-	CacheLimit string
-	CAPassword string
-	CAIv       string
-}
-
 func Env() string {
 	for _, a := range os.Args {
 		if a == "dev" {
@@ -81,41 +69,7 @@ func Env() string {
 	return ""
 }
 
-// etcd 自动更新
-func EtcdWatch[T any](ctx context.Context, conf T, etcdPath string, cli *etcdcli.Client, cancel context.CancelFunc) (pConf *atomic.Pointer[T], err error) {
-	pConf = &atomic.Pointer[T]{}
-	pConf.Store(&conf)
-	if cli == nil {
-		return
-	}
-	ch := make(chan bool, 1)
-	err = etcd.Watch(ctx, cli, cancel, func(t etcd.BackupType, d etcd.EventData) {
-		defer func() {
-			select {
-			case ch <- true:
-			default:
-			}
-		}()
-		if d.Key != etcdPath || d.EvType == etcd.TypeDelete || len(d.Value) == 0 {
-			return
-		}
-		conf0 := conf
-		err = Unmarshal([]byte(d.Value), &conf0)
-		if err != nil {
-			log.Ctx(ctx).Error().Caller().Err(err).Msg("InitWithEtcd Watch got error")
-			return
-		}
-		log.Ctx(ctx).Info().Caller().Err(err).Msg("InitWithEtcd Watch got new")
-		pConf.Store(&conf0)
-	}, etcdPath)
-	if err != nil {
-		return
-	}
-	<-ch
-	return
-}
-
-func Init[T any](ctx context.Context, pfs fs.FS, file, env string) (conf T, err error) {
+func envFile(file, env string) string {
 	if env != "" {
 		i := strings.LastIndexByte(file, '.')
 		file = file[:i] + "_" + env + file[i:]
@@ -123,23 +77,33 @@ func Init[T any](ctx context.Context, pfs fs.FS, file, env string) (conf T, err 
 	} else {
 		fmt.Println("run in default ...")
 	}
+	return file
+}
 
-	bs, err := fs.ReadFile(pfs, file)
-	if err != nil {
-		err = errors.Errorf("file:%s, err:%s", file, err.Error())
-		return
+func Init[T any](ctx context.Context, pfs fs.FS, file string, env ...string) (conf T, err error) {
+	if len(env) > 0 {
+		file = envFile(file, env[0])
 	}
-	err = Unmarshal(bs, &conf)
+	if pfs == nil {
+		bs, err1 := os.ReadFile(file)
+		if err1 != nil {
+			err = errors.Errorf("os.ReadFile file:%s, error: %s", file, err1.Error())
+			return
+		}
+		err = Unmarshal(bs, conf)
+	} else {
+		err = UnmarshalFS(file, pfs, &conf)
+	}
 	if err != nil {
 		return
 	}
 	return
 }
 
-func UnmarshalFS(file string, fsStatic fs.FS, conf interface{}) (err error) {
-	bs, err := fs.ReadFile(fsStatic, file)
+func UnmarshalFS(file string, pfs fs.FS, conf interface{}) (err error) {
+	bs, err := fs.ReadFile(pfs, file)
 	if err != nil {
-		err = errors.Errorf(err.Error())
+		err = errors.Errorf("file:%s, err:%s", file, err.Error())
 		return
 	}
 	err = Unmarshal(bs, conf)
@@ -382,6 +346,17 @@ func assignNode(v reflect.Value, n *yaml.Node, envMap map[string]string, path st
 	default:
 		if isNullNode(n) {
 			return
+		}
+		// 目标为数字类型、yaml 值为字符串（如存储大小 "100M"）时，用 ParseNumber 解析
+		if n.Kind == yaml.ScalarNode && n.Tag == "!!str" {
+			switch v.Kind() {
+			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+				if err = setNumberFromString(v, n.Value); err != nil {
+					return errNodef(n, path, "cannot decode %s into %s: %s", nodeDesc(n), v.Type(), err.Error())
+				}
+				return
+			}
 		}
 		if err = n.Decode(v.Addr().Interface()); err != nil {
 			return errNodef(n, path, "cannot decode %s into %s: %s", nodeDesc(n), v.Type(), err.Error())
@@ -931,28 +906,66 @@ func BytesToTLSConfig(certPEM, keyPEM, caPEM []byte) (c *tls.Config, err error) 
 	return tlsConfig, nil
 }
 
-func ParseBytes(str string, defaultValue int64) (bytes int64, err error) {
-	str = strings.ToUpper(str)
-	str = strings.TrimSuffix(str, "B")
+// setNumberFromString 用 ParseNumber 把字符串解析成数字并赋给 v
+// （int/uint 系类型，含具名类型），支持 K/M/G/P 存储大小后缀（如 "100M"）。
+// 解析失败或溢出时返回错误。
+func setNumberFromString(v reflect.Value, s string) (err error) {
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		var n int64
+		if n, err = ParseNumber[int64](s, 0); err != nil {
+			return
+		}
+		if v.OverflowInt(n) {
+			return errors.Errorf("value %d overflows %s", n, v.Type())
+		}
+		v.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		var n uint64
+		if n, err = ParseNumber[uint64](s, 0); err != nil {
+			return
+		}
+		if v.OverflowUint(n) {
+			return errors.Errorf("value %d overflows %s", n, v.Type())
+		}
+		v.SetUint(n)
+	}
+	return
+}
+
+func ParseNumber[T int8 | uint8 | int16 | uint16 | int32 | uint32 | int64 | uint64 | int | uint](str string, defaultValue T) (n T, err error) {
+	str = strings.TrimSpace(str)
+	if str == "" {
+		n = defaultValue
+		return
+	}
+	// 兼容 "100GB"/"64kb" 等带 B 后缀的写法：先去掉末尾的 B/b
+	if len(str) > 1 && (str[len(str)-1] == 'B' || str[len(str)-1] == 'b') {
+		str = strings.TrimSpace(str[:len(str)-1])
+	}
 
 	var unit int64 = 1
 	switch {
-	case strings.HasSuffix(str, "G"):
+	case strings.HasSuffix(str, "P"), strings.HasSuffix(str, "p"):
+		str = str[:len(str)-1]
+		unit = 1024 * 1024 * 1024 * 1024
+	case strings.HasSuffix(str, "G"), strings.HasSuffix(str, "g"):
 		str = str[:len(str)-1]
 		unit = 1024 * 1024 * 1024
-	case strings.HasSuffix(str, "M"):
+	case strings.HasSuffix(str, "M"), strings.HasSuffix(str, "m"):
 		str = str[:len(str)-1]
 		unit = 1024 * 1024
-	case strings.HasSuffix(str, "K"):
+	case strings.HasSuffix(str, "K"), strings.HasSuffix(str, "k"):
 		str = str[:len(str)-1]
 		unit = 1024
 	}
 	str = strings.TrimSpace(str)
-	bytes, err = strconv.ParseInt(str, 10, 64)
+	num, err := strconv.ParseInt(str, 10, 64)
 	if err != nil {
-		bytes = defaultValue
+		n = defaultValue
 		return
 	}
-	bytes *= unit
+	num *= unit
+	n = (T)(num)
 	return
 }
