@@ -54,7 +54,7 @@ type TLS struct {
 	ClientKey  string
 }
 
-func Env() string {
+func Env(envs ...string) string {
 	for _, a := range os.Args {
 		if a == "dev" {
 			return "dev"
@@ -64,6 +64,14 @@ func Env() string {
 		}
 		if a == "prod" {
 			return "prod"
+		}
+		if a == "pre" {
+			return "pre"
+		}
+		for _, env := range envs {
+			if env == a {
+				return a
+			}
 		}
 	}
 	return ""
